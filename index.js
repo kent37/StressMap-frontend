@@ -1,6 +1,7 @@
 const baseWidth = 4;
 const baseZoom = 12
-const hoverBuffer = 3; // Buffer in pixels for easier hovering/clicking
+const hoverBuffer = 6; // Buffer in pixels for easier hovering/clicking
+const highlightWidth = 8; // Width of highlight stroke around clicked segments
 
 // Template loading functions
 let hoverTemplate = '';
@@ -42,26 +43,31 @@ const map = new mapboxgl.Map({
     zoom: baseZoom // starting zoom
 });
 
+// Store the currently highlighted feature IDs globally
+let currentHighlightedFeatureIds = [];
+
 map.on('load', function () {
     map.addSource('LTS_source', {
         type: 'geojson',
         data: 'plots/LTS.json'
     });
 
-    // Create popup for hover with smiley faces
+    // Create popup for hover with smiley faces that tracks pointer
     const hoverPopup = new mapboxgl.Popup({
         closeButton: false,
-        closeOnClick: false
-    });
+        closeOnClick: false,
+        anchor: 'top-left', // Anchor at top-left so popup appears bottom-right of cursor
+        offset: [10, 50] // 20px offset in both dimensions
+    }).trackPointer();
 
     // Smiley faces for different stress levels
     const stressFaces = {
-        0: '😐', // no data - neutral
+        0: '', // no data
         1: '😊', // LTS 1
         2: '🙂', // LTS 2
         3: '😟', // LTS 3
         4: '😠', // LTS 4
-        5: '😐'  // no data
+        5: ''  // no data
     };
 
     const stressLabels = {
@@ -99,18 +105,33 @@ map.on('load', function () {
         "type": "line",
         'paint': {
             'line-color': [
-                'match',
-                ['get', 'LTS'],
-                0, colors[0],
-                // Colors based on 5 equally spaced from 'turbo' colormap
-                1, colors[1],
-                2, colors[2],
-                3, colors[3],
-                4, colors[4],
-                colors[5]
+                'case',
+                ['boolean', ['feature-state', 'highlighted'], false],
+                '#FFD700', // Gold highlight when selected
+                [
+                    'match',
+                    ['get', 'LTS'],
+                    0, colors[0],
+                    // Colors based on 5 equally spaced from 'turbo' colormap
+                    1, colors[1],
+                    2, colors[2],
+                    3, colors[3],
+                    4, colors[4],
+                    colors[5]
+                ]
             ],
-            "line-width": baseWidth,
-            // 'line-opacity': 0.5,
+            'line-width': [
+                'case',
+                ['boolean', ['feature-state', 'highlighted'], false],
+                highlightWidth, // Thicker when highlighted
+                baseWidth // Normal width
+            ],
+            'line-opacity': [
+                'case',
+                ['boolean', ['feature-state', 'highlighted'], false],
+                0.9, // Slightly more opaque when highlighted
+                1.0  // Normal opacity
+            ]
         }
     }
     // 'road-label-simple' // Add layer below labels - doesn't exist in standard style
@@ -140,42 +161,80 @@ LTS_names.forEach((LTS_name, i) => {
     if (LTS_name === no_data) {
         return
     }
-  const color = colors[i];
-  const item = document.createElement('div');
-  const key = document.createElement('span');
-  key.className = 'legend-key';
-  key.style.backgroundColor = color;
+    const color = colors[i];
+    const item = document.createElement('div');
+    item.className = 'legend-item'; // Add proper class
+    
+    const key = document.createElement('span');
+    key.className = 'legend-key';
+    key.style.backgroundColor = color;
 
-  const value = document.createElement('span');
-  value.innerHTML = `${LTS_name}`;
-  item.appendChild(key);
-  item.appendChild(value);
-  legend.appendChild(item);
+    const value = document.createElement('span');
+    value.innerHTML = `${LTS_name}`;
+    
+    item.appendChild(key);
+    item.appendChild(value);
+    legend.appendChild(item);
 });
 
-    // When a click event occurs on a feature in the places layer, open a popup at the
-    // location of the feature, with description HTML from its properties.
+// Add zoom display after legend items
+const zoomDisplay = document.createElement('div');
+zoomDisplay.className = 'zoom-display';
+zoomDisplay.innerHTML = 'Zoom level: <span id="zoom-level">--</span>';
+legend.appendChild(zoomDisplay);
+
+// Initialize zoom display after creating it
+document.getElementById('zoom-level').textContent = map.getZoom().toFixed(1);
+
+    // When a click event occurs on a feature, show info in the panel
     map.on('click', 'lts-buffer-layer', (e) => {
-        // Copy coordinates array.
-        const coordinates = e.features[0].geometry.coordinates.slice(); // I don't think this works with line strings
-        
         const properties = e.features[0].properties;
         const description = replaceTemplate(detailTemplate, properties);
 
-        // Ensure that if the map is zoomed out such that multiple
-        // copies of the feature are visible, the popup appears
-        // over the copy being pointed to.
-        if (['mercator', 'equirectangular'].includes(map.getProjection().name)) {
-            while (Math.abs(e.lngLat.lng - coordinates[0]) > 180) {
-                coordinates[0] += e.lngLat.lng > coordinates[0] ? 360 : -360;
-            }
+        // Always clear previous highlights first
+        // console.log('Clearing', currentHighlightedFeatureIds.length, 'previous highlights');
+        currentHighlightedFeatureIds.forEach(featureId => {
+            map.setFeatureState(
+                { source: 'LTS_source', id: featureId },
+                { highlighted: false }
+            );
+        });
+        currentHighlightedFeatureIds = [];
+
+        // Find all features with the same road name
+        const roadName = properties.name;
+        if (roadName) {
+            // console.log('Collecting features for road name:', roadName);
+            
+            // Query all features with matching name
+            const allFeatures = map.querySourceFeatures('LTS_source', {
+                filter: ['==', 'name', roadName]
+            });
+            
+            // console.log('Found', allFeatures.length, 'features to highlight');
+            
+            // Batch update feature states
+            allFeatures.forEach(feature => {
+                if (feature.id !== undefined) {
+                    currentHighlightedFeatureIds.push(feature.id);
+                    map.setFeatureState(
+                        { source: 'LTS_source', id: feature.id },
+                        { highlighted: true }
+                    );
+                }
+            });
         }
 
-        new mapboxgl.Popup()
-            .setLngLat(e.lngLat) // Changed to use click location instead of feature location (I think)
-            .setHTML(description)
-            .setMaxWidth("600px")
-            .addTo(map);
+        // Show info in the panel
+        const infoPanel = document.getElementById('info-panel');
+        const panelContent = infoPanel.querySelector('.panel-content');
+        
+        panelContent.innerHTML = `
+            <button class="panel-close" onclick="closeInfoPanel()">&times;</button>
+            ${description}
+        `;
+        
+        infoPanel.style.display = 'block';
     });
 
     // Show smiley popup on hover
@@ -191,9 +250,7 @@ LTS_names.forEach((LTS_name, i) => {
             label: label
         });
         
-        hoverPopup.setLngLat(e.lngLat)
-            .setHTML(htmlContent)
-            .addTo(map);
+        hoverPopup.setHTML(htmlContent).addTo(map);
     });
 
     // Hide popup on mouse leave
@@ -202,10 +259,46 @@ LTS_names.forEach((LTS_name, i) => {
         hoverPopup.remove();
     });
 
+    // Clear highlight when clicking elsewhere on the map
+    map.on('click', (e) => {
+        // Check if click was on the buffer layer
+        const features = map.queryRenderedFeatures(e.point, { layers: ['lts-buffer-layer'] });
+        if (features.length === 0) {
+            // Clicked somewhere else, clear highlight and close panel
+            // console.log('Clearing all highlights - clicked elsewhere');
+            currentHighlightedFeatureIds.forEach(featureId => {
+                map.setFeatureState(
+                    { source: 'LTS_source', id: featureId },
+                    { highlighted: false }
+                );
+            });
+            currentHighlightedFeatureIds = [];
+            document.getElementById('info-panel').style.display = 'none';
+        }
+    });
+
     map.on('zoom', () => {
-        document.getElementById('zoom').textContent = map.getZoom().toFixed(2);
-        map.setFilter('lts-layer', ['<=', ['get', 'zoom'], map.getZoom()+1]);
-        map.setFilter('lts-buffer-layer', ['<=', ['get', 'zoom'], map.getZoom()+1]);
+        const zoomFilter = ['<=', ['get', 'zoom'], map.getZoom()+1];
+        map.setFilter('lts-layer', zoomFilter);
+        map.setFilter('lts-buffer-layer', zoomFilter);
+        
+        // Update zoom display
+        document.getElementById('zoom-level').textContent = map.getZoom().toFixed(1);
+        
+        // Feature state highlights persist automatically through zoom
     });
 })
+
+// Function to close the info panel
+function closeInfoPanel() {
+    document.getElementById('info-panel').style.display = 'none';
+    // Also clear all highlights when closing the panel
+    currentHighlightedFeatureIds.forEach(featureId => {
+        map.setFeatureState(
+            { source: 'LTS_source', id: featureId },
+            { highlighted: false }
+        );
+    });
+    currentHighlightedFeatureIds = [];
+}
 
