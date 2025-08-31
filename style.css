@@ -58,3 +58,8 @@ table {
     -moz-user-select: none;
     -ms-user-select: none;
 }
+
+/* Add a border and shadow to the rounded rectangle */
+.mapboxgl-popup-content {
+   padding: 2px;
+}
