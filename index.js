@@ -153,6 +153,15 @@ LTS_names.forEach((LTS_name, i) => {
   legend.appendChild(item);
 });
 
+// Add zoom display after legend items
+const zoomDisplay = document.createElement('div');
+zoomDisplay.className = 'zoom-display';
+zoomDisplay.innerHTML = 'Zoom level: <span id="zoom-level">--</span>';
+legend.appendChild(zoomDisplay);
+
+// Initialize zoom display after creating it
+document.getElementById('zoom-level').textContent = map.getZoom().toFixed(1);
+
     // When a click event occurs on a feature in the places layer, open a popup at the
     // location of the feature, with description HTML from its properties.
     map.on('click', 'lts-buffer-layer', (e) => {
@@ -203,9 +212,10 @@ LTS_names.forEach((LTS_name, i) => {
     });
 
     map.on('zoom', () => {
-        document.getElementById('zoom').textContent = map.getZoom().toFixed(2);
         map.setFilter('lts-layer', ['<=', ['get', 'zoom'], map.getZoom()+1]);
         map.setFilter('lts-buffer-layer', ['<=', ['get', 'zoom'], map.getZoom()+1]);
+        // Update zoom display
+        document.getElementById('zoom-level').textContent = map.getZoom().toFixed(1);
     });
 })
 
